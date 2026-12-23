@@ -11,6 +11,9 @@ interface Request {
 
 	const CONTAINER: Element = document.documentElement || document.body
 
+	// Defined in trusted_mouse.ts, which is loaded before this script
+	const trustedMouse = new TrustedMouse()
+
 	// Api key is passed from extension via message
 	let API_KEY: string = localStorage.getItem("sadCaptchaKey");
 	chrome.runtime.onMessage.addListener(
@@ -26,13 +29,14 @@ interface Request {
 		}
 	)
 
-	const CREDITS_URL = "https://sadpuzzles.com/api/v1/license/credits?licenseKey="
-	const ARCED_SLIDE_URL = "https://sadpuzzles.com/api/v1/temu-arced-slide?licenseKey="
-	const THREE_BY_THREE_URL = "https://sadpuzzles.com/api/v1/temu-three-by-three?licenseKey="
-	const PUZZLE_URL = "https://sadpuzzles.com/api/v1/puzzle?licenseKey="
-	const SEMANTIC_SHAPES_URL = "https://sadpuzzles.com/api/v1/semantic-shapes?licenseKey="
-	const TWO_IMAGE_URL = "https://sadpuzzles.com/api/v1/temu-two-image?licenseKey="
-	const SWAP_TWO_URL = "https://sadpuzzles.com/api/v1/temu-swap-two?licenseKey="
+	const CREDITS_URL = "https://www.sadcaptcha.com/api/v1/license/credits?licenseKey="
+	const ARCED_SLIDE_URL = "https://www.sadcaptcha.com/api/v1/temu-arced-slide?licenseKey="
+	const THREE_BY_THREE_URL = "https://www.sadcaptcha.com/api/v1/temu-three-by-three?licenseKey="
+	const PUZZLE_URL = "https://www.sadcaptcha.com/api/v1/puzzle?licenseKey="
+	const SEMANTIC_SHAPES_URL = "https://www.sadcaptcha.com/api/v1/semantic-shapes?licenseKey="
+	const TWO_IMAGE_URL = "https://www.sadcaptcha.com/api/v1/temu-two-image?licenseKey="
+	const SWAP_TWO_URL = "https://www.sadcaptcha.com/api/v1/temu-swap-two?licenseKey="
+	const ANIMAL_DRAG_URL = "https://www.sadcaptcha.com/api/v1/temu-animal-drag?licenseKey="
 
 	const API_HEADERS = new Headers({ "Content-Type": "application/json" })
 
@@ -43,6 +47,7 @@ interface Request {
 	const ARCED_SLIDE_PIECE_IMAGE_SELECTOR = "div[role=dialog] div[style^='position: relative'] div[style^='position: absolute;'] > img, div[style=\"width: 414px;\"] > div > img"
 	const ARCED_SLIDE_BUTTON_SELECTOR = "#slide-button, div[class^=handleBar] div[style^='position: absolute'], div[style=\"width: 414px;\"] > div:has(svg._WEB2X55)"
 	const ARCED_SLIDE_UNIQUE_IDENTIFIERS = [ARCED_SLIDE_PIECE_CONTAINER_SELECTOR, ".handleBar-vT4I5", ".vT4I57cQ", "div[style=\"width: 414px;\"] #slider", "div[style=\"width: 410px;\"] #slider"]
+	const ARCED_SLIDE_REFRESH_BUTTON_SELECTOR = "div[role=button] > svg"
 
 	const SWAP_TWO_IMAGE = "img[class^=pizzle-box-img]"
 	const SWAP_TWO_REFRESH_BUTTON = "svg[class^=refreshSvg]"
@@ -72,6 +77,12 @@ interface Request {
 	const TWO_IMAGE_REFRESH_BUTTON = "svg[class^=refreshIcon]"
 	const TWO_IMAGE_UNIQUE_IDENTIFIERS = [TWO_IMAGE_FIRST_IMAGE, TWO_IMAGE_SECOND_IMAGE]
 
+	const ANIMAL_DRAG_CANVAS_IMAGE = "div[role=dialog] div[role=button][style*='cursor: default'] > img"
+	const ANIMAL_DRAG_TILE_IMAGE = "div[role=dialog] div[role=button][style*='cursor: move'] > img"
+	const ANIMAL_DRAG_SUBMIT_BUTTON = "div[class^=wrapper-submit] div[role=button]"
+	const ANIMAL_DRAG_REFRESH_BUTTON = "div[class^=wrapper-accessibility] div[role=button]"
+	const ANIMAL_DRAG_UNIQUE_IDENTIFIERS = [ANIMAL_DRAG_TILE_IMAGE]
+
 	const CAPTCHA_PRESENCE_INDICATORS = [
 		ARCED_SLIDE_PIECE_CONTAINER_SELECTOR,
 		ARCED_SLIDE_BUTTON_SELECTOR,
@@ -84,6 +95,7 @@ interface Request {
 		".iframe-3eaNR",
 		".iframe-8Vtge",
 		"#captchaImg",
+		ANIMAL_DRAG_TILE_IMAGE,
 	]
 
 	type Point = {
@@ -107,6 +119,24 @@ interface Request {
 
 	type SwapTwoRequest = {
 		image_b64: string
+	}
+
+	/*
+		* Contains the images of the animal drag captcha. The API refers to a tile
+		* by its index in tilesB64.
+	*/
+	type AnimalDragRequest = {
+		canvasB64: string
+		tilesB64: Array<string>
+	}
+
+	type MultiImageDragItem = {
+		dragIconIndex: number
+		dragToLocation: ProportionalPoint
+	}
+
+	type MultiImageDragResponse = {
+		multiImageDragItems: Array<MultiImageDragItem>
 	}
 
 	/*
@@ -164,7 +194,8 @@ interface Request {
 		SEMANTIC_SHAPES,
 		THREE_BY_THREE,
 		SWAP_TWO,
-		TWO_IMAGE
+		TWO_IMAGE,
+		ANIMAL_DRAG
 	}
 
 	function findFirstElementToAppear(selectors: Array<string>): Promise<Element> {
@@ -365,6 +396,30 @@ interface Request {
 		return data
 	}
 
+	async function animalDragApiCall(requestBody: AnimalDragRequest): Promise<MultiImageDragItem> {
+		let resp = await apiCall(ANIMAL_DRAG_URL, requestBody)
+		let data: MultiImageDragResponse = await resp.json()
+		return getAnimalDragItem(data, requestBody.tilesB64.length)
+	}
+
+	/*
+		* Get the only drag item in the response. Throws if it could not be acted on.
+	*/
+	function getAnimalDragItem(data: MultiImageDragResponse, tileCount: number): MultiImageDragItem {
+		let items = data.multiImageDragItems
+		if (!Array.isArray(items) || items.length !== 1)
+			throw new Error("expected exactly 1 animal drag item. Got " + JSON.stringify(data))
+		let index = items[0].dragIconIndex
+		if (!Number.isInteger(index) || index < 0 || index >= tileCount)
+			throw new Error(`dragIconIndex must be an integer from 0 to ${tileCount - 1}. Got ${index}`)
+		let point = items[0].dragToLocation
+		for (const proportion of [point?.proportionX, point?.proportionY])
+			if (!Number.isFinite(proportion) || proportion < 0 || proportion > 1)
+				throw new Error("dragToLocation must have proportions from 0 to 1. Got " + JSON.stringify(point))
+		console.log(`drag tile ${index} to ${point.proportionX}, ${point.proportionY}`)
+		return items[0]
+	}
+
 	function anySelectorInListPresent(selectors: Array<string>): boolean {
 		for (const selector of selectors) {
 			let ele = document.querySelector(selector)
@@ -406,6 +461,9 @@ interface Request {
 			} else if (anySelectorInListPresent(SWAP_TWO_UNIQUE_IDENTIFIERS)) {
 				console.log("swap two detected")
 				return CaptchaType.SWAP_TWO
+			} else if (anySelectorInListPresent(ANIMAL_DRAG_UNIQUE_IDENTIFIERS)) {
+				console.log("animal drag detected")
+				return CaptchaType.ANIMAL_DRAG
 			} else {
 				await new Promise(r => setTimeout(r, 1000));
 			}
@@ -424,6 +482,17 @@ interface Request {
 		let img = dataUrl.replace('data:', '').replace(/^.+,/, '')
 		console.log("got b64 string from data URL")
 		return img
+	}
+
+	/*
+		* Unlike getImageSource, this takes an element, so it can be used on one of
+		* several images matching a selector. Throws if the image is not a base64 data URL.
+	*/
+	function getBase64StringFromImageElement(ele: Element): string {
+		let src = ele.getAttribute("src")
+		if (!/^data:image\/[^,]+;base64,./.test(src ?? ""))
+			throw new Error(`expected <${ele.tagName}> src to be a base64 image data URL. Got ${src?.slice(0, 100)}`)
+		return getBase64StringFromDataURL(src)
 	}
 
 	function mouseUp(x: number, y: number): void {
@@ -668,6 +737,46 @@ interface Request {
 		mouseDragEnd(endX, endY)
 	}
 
+	/*
+		* Scroll the element into view and get a point in it for trustedMouse. Unlike
+		* getElementCenter, this accounts for the position of the iframe the element is in.
+	*/
+	function trustedPoint(element: Element, proportionX: number = 0.5, proportionY: number = 0.5): Point {
+		element.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" })
+		return trustedMouse.pointInElement(element, proportionX, proportionY)
+	}
+
+	async function trustedClick(element: Element, proportionX: number = 0.5, proportionY: number = 0.5): Promise<void> {
+		let point = trustedPoint(element, proportionX, proportionY)
+		await trustedMouse.click(point.x, point.y)
+		console.log(`trusted click at ${point.x}, ${point.y}`)
+	}
+
+	async function trustedDragProportional(element: Element, points: MultiPointResponse): Promise<void> {
+		if (points.proportionalPoints.length !== 2) {
+			throw new Error(
+				`When dragging proportional, expected points to be 2. Got ${points.proportionalPoints.length}` )
+		}
+		let [p1, p2] = points.proportionalPoints
+		await trustedMouse.drag(
+			trustedPoint(element, p1.proportionX, p1.proportionY),
+			trustedPoint(element, p2.proportionX, p2.proportionY)
+		)
+	}
+
+	async function trustedEnterPage(): Promise<void> {
+		let centerY = window.innerHeight / 2
+		await trustedMouse.move(window.innerWidth - 1, centerY)
+		await trustedMouse.move(window.innerWidth / 2, centerY, { steps: 20 })
+	}
+
+	async function trustedRandomMovement(): Promise<void> {
+		await trustedMouse.move(
+			Math.floor(window.innerWidth * Math.random()),
+			Math.floor(window.innerHeight * Math.random())
+		)
+	}
+
 	function computePuzzleSlideDistance(proportionX: number, puzzleImageEle: Element): number {
 		let distance = puzzleImageEle.getBoundingClientRect().width * proportionX
 		console.log("puzzle slide distance = " + distance)
@@ -679,13 +788,63 @@ interface Request {
 		let img = getBase64StringFromDataURL(src)
 		let solution = await swapTwoApiCall(img)
 		let imgEle = await waitForElement(SWAP_TWO_IMAGE)
-		dragProportional(imgEle, solution);
+		await trustedDragProportional(imgEle, solution);
 		await new Promise(resolve => setTimeout(resolve, 3000));
 		if (captchaIsPresent()) {
 			console.log("captcha was still present, retrying")
-			mouseClickSimple(await waitForElement(SWAP_TWO_REFRESH_BUTTON))
+			await trustedClick(await waitForElement(SWAP_TWO_REFRESH_BUTTON))
 			await new Promise(resolve => setTimeout(resolve, 3000));
 			await solveSwapTwo()
+		}
+	}
+
+	/*
+		* Base64 of the arced slide puzzle image, or null if it is not on the page or has
+		* not loaded. Does not wait, unlike getImageSource, which may never resolve.
+	*/
+	function currentArcedSlidePuzzleImage(): string | null {
+		let src = findElementNow(ARCED_SLIDE_PUZZLE_IMAGE_SELECTOR)?.getAttribute("src")
+		return src ? getBase64StringFromDataURL(src) : null
+	}
+
+	function findElementNow(selector: string): Element | null {
+		return document.querySelector(selector)
+			?? document.querySelector("iframe")?.contentDocument?.querySelector(selector)
+			?? null
+	}
+
+	/*
+		* Click refresh and wait up to 5 seconds for the puzzle image to change.
+		* Throws if it could not be clicked or the image did not change.
+	*/
+	async function refreshArcedSlide(): Promise<void> {
+		let imageBefore = currentArcedSlidePuzzleImage()
+		if (imageBefore === null)
+			throw new Error("no arced slide puzzle image matching " + ARCED_SLIDE_PUZZLE_IMAGE_SELECTOR)
+		let refreshButton = findElementNow(ARCED_SLIDE_REFRESH_BUTTON_SELECTOR)
+		if (refreshButton === null)
+			throw new Error("no arced slide refresh button matching " + ARCED_SLIDE_REFRESH_BUTTON_SELECTOR)
+		await trustedClick(refreshButton)
+		for (let i = 0; i < 20; i++) {
+			await new Promise(r => setTimeout(r, 250));
+			let imageAfter = currentArcedSlidePuzzleImage()
+			if (imageAfter !== null && imageAfter !== imageBefore) {
+				console.log("arced slide refresh complete")
+				return
+			}
+		}
+		throw new Error("clicked arced slide refresh, but the puzzle image did not change within 5 seconds")
+	}
+
+	/*
+		* The refresh is optional: if it fails, the captcha already on the page can still be solved.
+	*/
+	async function tryRefreshArcedSlide(): Promise<void> {
+		try {
+			await refreshArcedSlide()
+		} catch (err) {
+			console.log("arced slide refresh failed. continuing with the current captcha")
+			console.error(err)
 		}
 	}
 
@@ -695,8 +854,7 @@ interface Request {
 		let puzzleImg = getBase64StringFromDataURL(puzzleImageSrc)
 		let pieceImg = getBase64StringFromDataURL(pieceImageSrc)
 		let slideButtonEle = await waitForElement(ARCED_SLIDE_BUTTON_SELECTOR)
-		const startX = getElementCenter(slideButtonEle).x
-		const startY = getElementCenter(slideButtonEle).y
+		const { x: startX, y: startY } = trustedPoint(slideButtonEle)
 		let puzzleEle = await waitForElement(ARCED_SLIDE_PUZZLE_IMAGE_SELECTOR)
 		let trajectory = await getSlidePieceTrajectory(slideButtonEle, puzzleEle)
 		let solution = await arcedSlideApiCall({
@@ -704,8 +862,7 @@ interface Request {
 			puzzle_image_b64: puzzleImg,
 			slide_piece_trajectory: trajectory
 		})
-		let currentX = getElementCenter(slideButtonEle).x
-		let currentY = getElementCenter(slideButtonEle).y
+		let { x: currentX, y: currentY } = trustedPoint(slideButtonEle)
 		let solutionDistanceBackwards = currentX - startX - solution
 		console.log(solutionDistanceBackwards)
 		let overshoot = 6
@@ -716,18 +873,17 @@ interface Request {
 				pixel < solutionDistanceBackwards;
 				pixel += 1
 		) {
-			mouseMove(
+			await trustedMouse.move(
 				currentX - pixel,
-				currentY - Math.log(pixel + 1),
-				slideButtonEle
+				currentY - Math.log(pixel + 1)
 			)
 			console.debug("current x: " + currentX)
 			let pauseTime = (200 / (pixel + 1)) + (Math.random() * 5)
 			await new Promise(r => setTimeout(r, pauseTime));
 		}
 		await new Promise(r => setTimeout(r, 300));
-		mouseMove(startX + solution, startY)
-		mouseUp(startX + solution, startY)
+		await trustedMouse.move(startX + solution, startY)
+		await trustedMouse.up(startX + solution, startY)
 		await new Promise(r => setTimeout(r, 3000));
 	}
 
@@ -737,32 +893,19 @@ interface Request {
 		let slideBarWidth = getElementWidth(puzzle)
 		console.log("slide bar width: " + slideBarWidth)
 		let timesPieceDidNotMove = 0
-		let slideButtonCenter = getElementCenter(slideButton)
+		let slideButtonCenter = trustedPoint(slideButton)
 		let puzzleImageBoundingBox = puzzle.getBoundingClientRect()
 		let trajectory: Array<TrajectoryElement> = []
 		let mouseStep = 5
-		mouseEnterPage()
-		mouseMove(slideButtonCenter.x, slideButtonCenter.y)
-		mouseDown(slideButtonCenter.x, slideButtonCenter.y)
-		slideButton.dispatchEvent(
-			new MouseEvent("mousedown", {
-				cancelable: true,
-				bubbles: true,
-				clientX: slideButtonCenter.x, 
-				clientY: slideButtonCenter.y
-			})
-		)
+		await trustedEnterPage()
+		await trustedMouse.move(slideButtonCenter.x, slideButtonCenter.y)
+		await trustedMouse.down(slideButtonCenter.x, slideButtonCenter.y)
 		for (let pixel = 0; pixel < slideBarWidth; pixel += mouseStep) {
 			let pauseTime = (200 / (pixel + 1)) + (Math.random() * 5)
 			await new Promise(r => setTimeout(r, pauseTime));
-			//moveMouseTo(slideButtonCenter.x + pixel, slideButtonCenter.y - pixel)
-			slideButton.dispatchEvent(
-				new MouseEvent("mousemove", {
-					cancelable: true,
-					bubbles: true,
-					clientX: slideButtonCenter.x + pixel, 
-					clientY: slideButtonCenter.y - Math.log(pixel + 1)
-				})
+			await trustedMouse.move(
+				slideButtonCenter.x + pixel,
+				slideButtonCenter.y - Math.log(pixel + 1)
 			)
 			await new Promise(r => setTimeout(r, 40));
 			let trajectoryElement = getTrajectoryElement(
@@ -842,24 +985,21 @@ interface Request {
 		await new Promise(r => setTimeout(r, 3000));
 		let sliderWrapper = await waitForElement(PUZZLE_SLIDER_WRAPPER)
 		let sliderButton = await waitForElement(PUZZLE_BUTTON_SELECTOR)
-		let wrapperCenter = getElementCenter(sliderWrapper)
-		let buttonCenter = getElementCenter(sliderButton)
 		let preRequestSlidePixels = 10
-		mouseEnterPage()
+		await trustedEnterPage()
 		for (let i = 0; i < 25; i++) {
-			randomMouseMovement()
-			setTimeout(() => null, 1.337)
+			await trustedRandomMovement()
 		}
-		mouseMove(wrapperCenter.x, wrapperCenter.y)
-		mouseOver(wrapperCenter.x, wrapperCenter.y)
+		let wrapperCenter = trustedPoint(sliderWrapper)
+		await trustedMouse.move(wrapperCenter.x, wrapperCenter.y)
 		await new Promise(r => setTimeout(r, 133.7));
-		mouseMove(buttonCenter.x, buttonCenter.y)
-		mouseOver(buttonCenter.x, buttonCenter.y)
+		let buttonCenter = trustedPoint(sliderButton)
+		await trustedMouse.move(buttonCenter.x, buttonCenter.y)
 		await new Promise(r => setTimeout(r, 133.7));
-		mouseDown(buttonCenter.x, buttonCenter.y)
+		await trustedMouse.down(buttonCenter.x, buttonCenter.y)
 		await new Promise(r => setTimeout(r, 133.7));
 		for (let i = 1; i < preRequestSlidePixels; i++) {
-			mouseMove(
+			await trustedMouse.move(
 				buttonCenter.x + i, 
 				buttonCenter.y - Math.log(i) + Math.random() * 3
 			)
@@ -880,20 +1020,19 @@ interface Request {
 		for (let i = 1; i < distance - preRequestSlidePixels; i += Math.random() * 5) {
 			currentX = buttonCenter.x + i + preRequestSlidePixels
 			currentY = buttonCenter.y - Math.log(i) + Math.random() * 3
-			mouseMove(currentX, currentY)
-			mouseOver(currentX, currentY)
+			await trustedMouse.move(currentX, currentY)
 			await new Promise(r => setTimeout(r, Math.random() * 5 + 10));
 		}
 		await new Promise(r => setTimeout(r, 133.7));
-		mouseOver(buttonCenter.x + distance, buttonCenter.x - distance)
+		await trustedMouse.move(buttonCenter.x + distance, buttonCenter.y)
 		await new Promise(r => setTimeout(r, 133.7));
-		mouseUp(buttonCenter.x + distance, buttonCenter.x - distance)
+		await trustedMouse.up(buttonCenter.x + distance, buttonCenter.y)
 		await new Promise(r => setTimeout(r, 3000));
 	}
 
 	async function refreshSemanticShapes() {
 		let srcBefore = await getImageSource(SEMANTIC_SHAPES_IMAGE)
-		mouseClickSimple(await waitForElement(SEMANTIC_SHAPES_REFRESH_BUTTON))
+		await trustedClick(await waitForElement(SEMANTIC_SHAPES_REFRESH_BUTTON))
 		for (let i = 0; i < 10; i++) {
 			if (await getImageSource(SEMANTIC_SHAPES_IMAGE) === srcBefore) {
 				console.log("waiting for refresh...")
@@ -908,9 +1047,9 @@ interface Request {
 	}
 
 	async function solveSemanticShapes(): Promise<void> {
-		mouseEnterPage()
+		await trustedEnterPage()
 		for (let i = 0; i < 25; i++) {
-			randomMouseMovement()
+			await trustedRandomMovement()
 			await new Promise(resolve => setTimeout(resolve, 1.337));
 		}
 		let src = await getImageSource(SEMANTIC_SHAPES_IMAGE)
@@ -929,7 +1068,7 @@ interface Request {
 		for (const point of res.proportionalPoints) {
 			let countOfPointsBeforeClicking = await countElementsInsideImageSemanticsChallenge()
 			for (let i = 0; i < 5; i++) {
-				clickProportional(ele, point.proportionX + (i / 50), point.proportionY + (i / 50))
+				await trustedClick(ele, point.proportionX + (i / 50), point.proportionY + (i / 50))
 				await new Promise(resolve => setTimeout(resolve, 1337));
 				if (countOfPointsBeforeClicking === await countElementsInsideImageSemanticsChallenge()) {
 					console.log("count of elements inside challenge was the same after clicking. this means no red dot appeared. trying to click again")
@@ -950,7 +1089,7 @@ interface Request {
 
 	async function solveThreeByThree() {
 		let closeButton = await waitForElement(THREE_BY_THREE_CLOSE_BUTTON)
-		mouseClickSimple(closeButton)
+		await trustedClick(closeButton)
 		console.warn("three by three not implemented yet. closing captcha to wait for another to appear.")
 
 		//let imageElements = await waitForAllElements(THREE_BY_THREE_IMAGE)
@@ -989,27 +1128,75 @@ interface Request {
 		} catch (err) {
 			console.log("Error calling two image API. refreshing and retrying")
 			console.error(err)
-			mouseClickSimple(await waitForElement(TWO_IMAGE_REFRESH_BUTTON))
+			await trustedClick(await waitForElement(TWO_IMAGE_REFRESH_BUTTON))
 			//await solveTwoImage()
 		}
 		let targetImageSelector = identifyTwoImageSelectorToClick(challengeText)
 		let targetImage = await waitForElement(targetImageSelector)
 
 		for (const point of resp.proportionalPoints) {
-			clickProportional(targetImage, point.proportionX, point.proportionY)
+			await trustedClick(targetImage, point.proportionX, point.proportionY)
 			await new Promise(resolve => setTimeout(resolve, 1337));
 		}
 
-		mouseClickSimple(await waitForElement(TWO_IMAGE_CONFIRM_BUTTON))
+		await trustedClick(await waitForElement(TWO_IMAGE_CONFIRM_BUTTON))
 		await new Promise(resolve => setTimeout(resolve, 3000));
 
 		if (captchaIsPresent()) {
 			console.log("captcha was still present, retrying")
-			mouseClickSimple(await waitForElement(TWO_IMAGE_REFRESH_BUTTON))
+			await trustedClick(await waitForElement(TWO_IMAGE_REFRESH_BUTTON))
 			await new Promise(resolve => setTimeout(resolve, 3000));
 			//await solveTwoImage()
 		}
 
+	}
+
+	async function refreshAnimalDrag(): Promise<void> {
+		let srcBefore = await getImageSource(ANIMAL_DRAG_CANVAS_IMAGE)
+		await trustedClick(await waitForElement(ANIMAL_DRAG_REFRESH_BUTTON))
+		for (let i = 0; i < 10; i++) {
+			await new Promise(r => setTimeout(r, 500));
+			if (await getImageSource(ANIMAL_DRAG_CANVAS_IMAGE) !== srcBefore) {
+				console.log("refresh complete")
+				return
+			}
+			console.log("waiting for refresh...")
+		}
+		throw new Error("clicked and waited for refresh, but refresh never happened")
+	}
+
+	async function solveAnimalDrag(): Promise<void> {
+		let canvasEle = await waitForElement(ANIMAL_DRAG_CANVAS_IMAGE)
+		// The tiles are not in left to right order in the DOM. That is fine, because the
+		// solution index refers to the order of this list, which is also the one we drag from.
+		let tileEles = Array.from(await waitForAllElements(ANIMAL_DRAG_TILE_IMAGE))
+		if (tileEles.length === 0)
+			throw new Error("animal drag captcha has no tiles matching " + ANIMAL_DRAG_TILE_IMAGE)
+		let solution: MultiImageDragItem
+		try {
+			solution = await animalDragApiCall({
+				canvasB64: getBase64StringFromImageElement(canvasEle),
+				tilesB64: tileEles.map(getBase64StringFromImageElement)
+			})
+		} catch (err) {
+			console.log("Error calling animal drag API. refreshing so the captcha loop can retry")
+			await refreshAnimalDrag()
+			throw err
+		}
+		let { proportionX, proportionY } = solution.dragToLocation
+		// Scroll once, before computing either point, so that the first cannot go stale
+		canvasEle.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" })
+		await trustedMouse.drag(
+			trustedMouse.pointInElement(tileEles[solution.dragIconIndex], 0.5, 0.5),
+			trustedMouse.pointInElement(canvasEle, proportionX, proportionY)
+		)
+		await new Promise(r => setTimeout(r, 500));
+		await trustedClick(await waitForElement(ANIMAL_DRAG_SUBMIT_BUTTON))
+		await new Promise(r => setTimeout(r, 3000));
+		if (anySelectorInListPresent(ANIMAL_DRAG_UNIQUE_IDENTIFIERS)) {
+			console.log("captcha was still present, refreshing so the captcha loop can retry")
+			await refreshAnimalDrag()
+		}
 	}
 
 	async function countElementsInsideImageSemanticsChallenge(): Promise<number> {
@@ -1100,26 +1287,32 @@ interface Request {
 			}
 		
 			try {
-				switch (captchaType) {
-					case CaptchaType.PUZZLE:
-						await solvePuzzle()
-						break
-					case CaptchaType.ARCED_SLIDE:
-						await solveArcedSlide()
-						break
-					case CaptchaType.SEMANTIC_SHAPES:
-						await solveSemanticShapes()
-						break
-					case CaptchaType.THREE_BY_THREE:
-						await solveThreeByThree()
-						break
-					case CaptchaType.TWO_IMAGE:
-						await solveTwoImage()
-						break
-					case CaptchaType.SWAP_TWO:
-						await solveSwapTwo()
-						break
-				}
+				await trustedMouse.withTrustedInput(async () => {
+					switch (captchaType) {
+						case CaptchaType.PUZZLE:
+							await solvePuzzle()
+							break
+						case CaptchaType.ARCED_SLIDE:
+							await tryRefreshArcedSlide()
+							await solveArcedSlide()
+							break
+						case CaptchaType.SEMANTIC_SHAPES:
+							await solveSemanticShapes()
+							break
+						case CaptchaType.THREE_BY_THREE:
+							await solveThreeByThree()
+							break
+						case CaptchaType.TWO_IMAGE:
+							await solveTwoImage()
+							break
+						case CaptchaType.SWAP_TWO:
+							await solveSwapTwo()
+							break
+						case CaptchaType.ANIMAL_DRAG:
+							await solveAnimalDrag()
+							break
+					}
+				})
 			} catch (err) {
 				console.log("error solving captcha")
 				console.error(err)

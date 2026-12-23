@@ -1,19 +1,18 @@
 {
     "compilerOptions": {
-        "noImplicitAny": false,
+        "strict": false,
         "noEmitOnError": true,
         "removeComments": false,
         "sourceMap": true,
-		"module": "es6",
-		"moduleResolution": "Node",
-        "target": "es6",
-        "lib": ["ES6", "dom"],
+        "module": "es6",
+        "target": "es2020",
+        "lib": ["es2020", "dom", "dom.iterable"],
+        "types": ["chrome"]
     },
-    "include": [
+    "files": [
+        "background.ts",
+        "trusted_mouse.ts",
         "script.ts",
-		"script_ext.ts"
-    ],
-	"types": [
-		"chrome"
-	]
+        "ext_script.ts"
+    ]
 }
